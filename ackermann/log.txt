@@ -1,0 +1,6 @@
+11/18:
+ - Started out with forzaeth data
+    - visualized it, and realized that there's only one "loop" really
+ - Pivoted to stanford dataset:
+    - technically not completely "flat"
+    - a bit more advanced than a single loop, thinking can split up

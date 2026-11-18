@@ -24,7 +24,7 @@ package = true
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["unicycle*", "quadrotor*"]
+include = ["unicycle*", "quadrotor*", "ackermann*"]
 exclude = [
     "quadrotor.idsia.nanodrone-sysid-benchmark*",
     "quadrotor.idsia.out*",

@@ -1,6 +1,52 @@
 11/18:
  - Started out with forzaeth data
     - visualized it, and realized that there's only one "loop" really
+    - Use /cmd_vel :: angular.z for steering and /cmd_vel :: linear.x for longitudinal speed command (/commands/motor/speed is just 10000 * linear.x)
  - Pivoted to stanford dataset:
     - technically not completely "flat"
-    - a bit more advanced than a single loop, thinking can split up
+    - a bit more advanced than a single loop, thinking can split up into north & south
+11/19:
+ - questions for meeting:
+    - general:
+        - template
+            - Google slides
+            - 
+        - plan for report
+            - sections, responsibilities
+            - Sections:
+                - abstract
+                - background
+                    - current drawbacks of current methods
+                - methods
+                - results
+        - v for experiment
+    - personal:
+        - dataset:
+            - stick with stanford? north south split?
+            - alternatively use less controled 
+        - training prcoess:
+            - group symmetry for neural net
+            - comparing to baselines:
+                - no continuous symmetry reduction
+                - continuos symmetry reduction, no mirrior symmetry
+                - continuous and mirror symmetry
+                - what physics would say it does as well. 
+    - setup template:
+    - notes:
+        - open loop MAE - all offline
+        - mpc and mppi 
+    - things to do:
+        - finish up the stanford stuff
+        - timeline:
+            - all of thanksgiving work
+11/29:
+- forgot to log some prior stuff
+    - had ai form some boilerplate stuff in overleaf doc
+        - need to add importnatn figures, citations, e.t.c.
+    - set up & formatted a basic google slide
+- stuck with stanford dataset, split into north and south for train and test set respectively
+    - north = 75% train (28 segments, 17,122 steps) and 25% validation (28 segments, 5,704 steps).
+- worked with agent to implement models for predicting dynamics using following approaches: physics, naive (all data into mlp), quotient, quotient + flipped data, quotion + sym
+- appears that quotient + sym and quotient + aug seem to perform the best
+- over 10s horizon, quotient + aug seems to do a little better
+- still need to double check implementations, currently not committing model outputs, took a little bit to train on my shitty macbook

@@ -17,6 +17,7 @@ dependencies = [
     "pillow",
     "jupyter",
     "ipykernel",
+    "requests",
 ]
 
 [tool.uv]

@@ -5,6 +5,8 @@ venv/
 data/
 runs/
 quadrotor/idsia/nanodrone-sysid-benchmark/
+!ackermann/data/
+ackermann/data/stanford-ddl-benchmark/
 .ipynb_checkpoints/
 *.egg-info/
 .DS_Store

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Run all Ackermann (Stanford DDL North/South) training and evaluation experiments.
+# Run all Ackermann (Stanford DDL, held-out laps) training and evaluation experiments.
 # Override defaults via env vars, e.g.:
 #   SEEDS="0 1" EPOCHS=30 DEVICE=cpu ./ackermann/run_experiments.sh
 

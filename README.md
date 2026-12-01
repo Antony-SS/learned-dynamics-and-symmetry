@@ -18,7 +18,7 @@ uv sync
 source .venv/bin/activate
 ```
 
-That creates `.venv`, installs the lockfile (`uv.lock`), and installs this repo editable. Dependencies are pinned in `uv.lock` from `pyproject.toml` (numpy, torch, matplotlib, pandas, plotly, pillow, jupyter).
+That creates `.venv`, installs the lockfile (`uv.lock`), and installs this repo editable. Dependencies are pinned in `uv.lock` from `pyproject.toml` (numpy, torch, matplotlib, pandas, plotly, pillow, jupyter, requests).
 
 IDSIA Melon CSVs (git + git-lfs):
 
@@ -38,6 +38,7 @@ Unicycle Robotarium logs are not in this repo. Download the [Robotarium dataset]
 - `unicycle`: SE(2) geometry and dynamics wrappers. Robotarium experiments live in `unicycle/experiments/`.
 - `quadrotor/flight.py` and `quadrotor/geometry.py`: `PreparedFlight` and SO(3) / kinematics.
 - `quadrotor/idsia`: Busetto et al. Crazyflie sys-id.
+- `ackermann`: car dynamics on the Stanford DDL dataset (`uv run python -m ackermann.data.fetch`). Experiments live in `ackermann/experiments/`.
 
 ## Run
 

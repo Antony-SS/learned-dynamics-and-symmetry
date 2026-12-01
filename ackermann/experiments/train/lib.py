@@ -85,7 +85,10 @@ def feature_stats(family: str, logs: list[Trajectory]) -> tuple[torch.Tensor, to
 
 
 def _configure(family: str, train: list[Trajectory], device: torch.device) -> torch.nn.Module:
-    model = make_model(family).to(device)
+    model = make_model(family)
+    # Same calibrated bicycle as the physics baseline: fit on the unmirrored train logs.
+    model.physics.fit([log for log in train if not log.name.endswith("(mirror)")])
+    model.to(device)
     mean, scale = feature_stats(family, train)
     model.set_feature_stats(mean.to(device), scale.to(device))
     return model

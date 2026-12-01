@@ -6,7 +6,7 @@ import argparse
 
 from quadrotor.geometry import train_device
 from ackermann.experiments.data import load_split
-from ackermann.experiments.eval.metrics import eval_model, family_summary, load_physics
+from ackermann.experiments.eval.metrics import coverage, eval_model, family_summary, load_physics
 from ackermann.experiments.models import PHYSICS
 from ackermann.experiments.train.lib import list_seeds, load_trained, train_family
 from ackermann.experiments.utils.params import TEST_HORIZONS_S
@@ -43,6 +43,7 @@ def test_main(family: str) -> None:
     args = parser.parse_args()
     device = train_device(args.device)
     _train, _val, test = load_split()
+    print(coverage(test), flush=True)
     if family == PHYSICS:
         model = load_physics(device)
         print(f"{'seed':6s}  pos/heading MAE at {_test_columns()}", flush=True)

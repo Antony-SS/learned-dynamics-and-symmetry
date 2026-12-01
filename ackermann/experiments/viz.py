@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 
@@ -9,10 +10,17 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
-from ackermann.experiments.data import load_split
+from ackermann.experiments.data import (
+    DEFAULT_ROOT,
+    MIN_VX,
+    STRIDE,
+    _read_stanford_csv,
+    _unique_csvs,
+    load_split,
+)
 from ackermann.experiments.eval.metrics import _windows, load_physics
 from ackermann.experiments.train.lib import list_seeds, load_trained
-from ackermann.experiments.utils.params import EVAL, RUNS
+from ackermann.experiments.utils.params import EVAL, RUNS, run_dir
 from ackermann.symmetry import wrap_angle
 
 OUT_DIR = Path(__file__).resolve().parent / "visualizations"
@@ -35,27 +43,24 @@ FAMILY_COLORS = {
 
 
 def _best_seed(family: str) -> int:
-    """Pick the seed with lowest 10s xyyaw (fallback to first available seed)."""
-    eval_fam = EVAL / family
-    best_s, best_val = None, float("inf")
-    for p in sorted(eval_fam.glob("seed_*/test.json")):
-        seed = int(p.parent.name.split("_")[1])
-        val = json.loads(p.read_text())["10s"]["xyyaw"]
-        if val < best_val:
-            best_val = val
-            best_s = seed
-    if best_s is None:
-        seeds = list_seeds(family)
-        if not seeds:
-            raise FileNotFoundError(f"No checkpoints for {family}")
-        return seeds[0]
-    return best_s
+    """Pick the seed with the lowest validation loss (the held-out val laps).
+
+    Never selects on the test laps, so the plotted seed is not cherry-picked.
+    """
+    seeds = list_seeds(family)
+    if not seeds:
+        raise FileNotFoundError(f"No checkpoints for {family}")
+
+    def best_val(seed: int) -> float:
+        path = run_dir(family, seed) / "curve.json"
+        return float(json.loads(path.read_text())["best_val"]) if path.is_file() else float("inf")
+
+    return min(seeds, key=best_val)
 
 
 @torch.no_grad()
 def plot_rollout_paths(test_logs, device: torch.device) -> Path:
-    """Plot 10s open-loop predicted vs ground-truth paths on 4 South test segments."""
-    # Pick 4 long, diverse South segments
+    """Plot 10s open-loop predicted vs ground-truth paths on the 4 longest test segments."""
     long_logs = sorted(test_logs, key=lambda l: l.n_steps, reverse=True)[:4]
 
     models = {"physics": load_physics(device)}
@@ -101,7 +106,7 @@ def plot_rollout_paths(test_logs, device: torch.device) -> Path:
 
     handles, labels = axes[0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="upper center", ncol=4, frameon=True, fontsize=9)
-    fig.suptitle("10s Open-Loop Predicted vs. Ground-Truth Paths (South Test Set)", fontsize=13, y=0.98)
+    fig.suptitle("10s Open-Loop Predicted vs. Ground-Truth Paths (Held-Out Test Laps)", fontsize=13, y=0.98)
     fig.tight_layout(rect=[0, 0, 1, 0.92])
     out = OUT_DIR / "rollout_paths.png"
     fig.savefig(out, dpi=180, bbox_inches="tight")
@@ -155,12 +160,12 @@ def plot_error_vs_horizon(test_logs, device: torch.device) -> Path:
             ax.plot(t_axis, mean, color=FAMILY_COLORS[fam], linewidth=2.0, label=FAMILY_LABELS[fam])
             ax.fill_between(t_axis, mean - std, mean + std, color=FAMILY_COLORS[fam], alpha=0.15)
 
-    ax_pos.set_title("Position MAE vs. Horizon (South Test)")
+    ax_pos.set_title("Position MAE vs. Horizon (Test Laps)")
     ax_pos.set_xlabel("Horizon [s]")
     ax_pos.set_ylabel("Position MAE [m]")
     ax_pos.grid(True, alpha=0.3)
 
-    ax_hd.set_title("Heading MAE vs. Horizon (South Test)")
+    ax_hd.set_title("Heading MAE vs. Horizon (Test Laps)")
     ax_hd.set_xlabel("Horizon [s]")
     ax_hd.set_ylabel("Heading MAE [deg]")
     ax_hd.grid(True, alpha=0.3)
@@ -222,7 +227,7 @@ def plot_summary_bars() -> Path:
 
 
 def plot_training_curves() -> Path:
-    """Plot North validation loss vs epoch for the 4 learned families."""
+    """Plot validation loss vs epoch for the 4 learned families."""
     fig, ax = plt.subplots(figsize=(7, 4.5))
     for fam in ("naive", "quotient", "quotient_aug", "quotient_sym"):
         curves = sorted((RUNS / fam).glob("seed_*/curve.json"))
@@ -238,7 +243,7 @@ def plot_training_curves() -> Path:
         ax.plot(epochs, mean, color=FAMILY_COLORS[fam], linewidth=2.0, label=FAMILY_LABELS[fam])
         ax.fill_between(epochs, mean - std, mean + std, color=FAMILY_COLORS[fam], alpha=0.15)
 
-    ax.set_title("Validation Loss on North Track (5s xyyaw, Mean ± Std)")
+    ax.set_title("Validation Loss on Held-Out Laps (5s xyyaw, Mean ± Std)")
     ax.set_xlabel("Epoch")
     ax.set_ylabel("Validation Loss")
     ax.set_yscale("log")
@@ -251,12 +256,85 @@ def plot_training_curves() -> Path:
     return out
 
 
+SPLIT_COLORS = {"train": "#1f77b4", "val": "#ff7f0e", "test": "#d62728"}
+
+
+def plot_dataset_split(train, val, test) -> Path:
+    """(a) every lap on the track map by split, (b) speed along the laps,
+    (c) steering-angle distribution per split. Needs no checkpoints.
+
+    Gray is logged driving that is not used (``v_x ≤ MIN_VX``).
+    """
+    raw_x, raw_y = [], []
+    for path in _unique_csvs(DEFAULT_ROOT):
+        frame = _read_stanford_csv(path).iloc[::STRIDE]
+        raw_x.append(frame["posE_m"].to_numpy(dtype=float))
+        raw_y.append(frame["posN_m"].to_numpy(dtype=float))
+    raw_x, raw_y = np.concatenate(raw_x), np.concatenate(raw_y)
+
+    fig = plt.figure(figsize=(14, 8.5), layout="constrained")
+    grid = fig.add_gridspec(1, 3, width_ratios=(1.0, 1.0, 1.1))
+    ax_split = fig.add_subplot(grid[0])
+    ax_speed = fig.add_subplot(grid[1], sharex=ax_split, sharey=ax_split)
+    ax_steer = fig.add_subplot(grid[2])
+    for ax in (ax_split, ax_speed):
+        ax.scatter(raw_x, raw_y, s=0.5, color="#cccccc", linewidths=0, rasterized=True, zorder=1)
+        ax.set_aspect("equal")
+        ax.set_xlabel("posE [m]")
+        ax.grid(True, alpha=0.3)
+    ax_split.set_ylabel("posN [m]")
+
+    splits = (("train", train), ("val", val), ("test", test))
+    bins = np.linspace(-35.0, 35.0, 141)
+    for z, (name, logs) in enumerate(splits):
+        minutes = sum(log.n_steps * log.dt for log in logs) / 60.0
+        n_laps = len({log.path for log in logs})
+        label = f"{name}: {n_laps} laps, {minutes:.1f} min"
+        for k, log in enumerate(logs):
+            ax_split.plot(
+                log.poses[:, 0], log.poses[:, 1], color=SPLIT_COLORS[name], linewidth=0.8, alpha=0.7,
+                zorder=4 + z, label=label if k == 0 else None,
+            )
+        steer_deg = np.degrees(np.concatenate([log.commands[:, 0] for log in logs]))
+        ax_steer.hist(steer_deg, bins=bins, density=True, histtype="step", linewidth=1.6,
+                      color=SPLIT_COLORS[name], label=label)
+    ax_split.plot([], [], color="#cccccc", linewidth=3, label=f"unused (v_x ≤ {MIN_VX:g} m/s)")
+    ax_split.legend(loc="best", fontsize=8, framealpha=0.9)
+    ax_split.set_title("Held-out laps: every lap covers the whole track", fontsize=10)
+
+    used = train + val + test
+    xy = np.concatenate([log.poses[:-1, :2] for log in used])
+    speed = np.concatenate([log.rates[:, 0] for log in used])
+    points = ax_speed.scatter(xy[:, 0], xy[:, 1], c=speed, s=1.0, cmap="viridis", linewidths=0, rasterized=True, zorder=4)
+    fig.colorbar(points, ax=ax_speed, shrink=0.7, label="v_x [m/s]")
+    ax_speed.set_title("Speed along the used laps", fontsize=10)
+
+    ax_steer.set_yscale("log")
+    ax_steer.set_xlabel("road-wheel steering angle δ [deg]")
+    ax_steer.set_ylabel("density")
+    ax_steer.set_title("Steering coverage per split", fontsize=10)
+    ax_steer.grid(True, alpha=0.3)
+    ax_steer.legend(fontsize=8)
+
+    out = OUT_DIR / "dataset_split.png"
+    fig.savefig(out, dpi=180, bbox_inches="tight")
+    fig.savefig(out.with_suffix(".pdf"), bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Ackermann figures")
+    parser.add_argument("--dataset-only", action="store_true", help="only the track map (needs no checkpoints)")
+    args = parser.parse_args()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     device = torch.device("cpu")
-    _train, _val, test_logs = load_split()
+    train, val, test_logs = load_split()
 
     print("Generating plots...")
+    print(" ->", plot_dataset_split(train, val, test_logs))
+    if args.dataset_only:
+        return
     print(" ->", plot_rollout_paths(test_logs, device))
     print(" ->", plot_error_vs_horizon(test_logs, device))
     print(" ->", plot_summary_bars())

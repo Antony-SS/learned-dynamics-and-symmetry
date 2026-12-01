@@ -1,4 +1,4 @@
-"""Test-set MAE at ``TEST_HORIZONS_S`` and over the full South segments."""
+"""Test-set MAE at ``TEST_HORIZONS_S`` and over the full segments of the held-out test laps."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import torch
 from ackermann.experiments.data import Trajectory, load_split
 from ackermann.experiments.models import PHYSICS, make_model
 from ackermann.experiments.train.lib import write_json, xyyaw_loss
-from ackermann.experiments.utils.params import EVAL, TEST_HORIZONS_S, eval_dir
+from ackermann.experiments.utils.params import EVAL, RUNS, TEST_HORIZONS_S, eval_dir
 from ackermann.symmetry import wrap_angle
 from quadrotor.geometry import train_device
 
@@ -29,11 +29,38 @@ def _errors(pred: torch.Tensor, target: torch.Tensor, *, endpoint: bool) -> dict
     return {"position_mae": pos, "heading_mae": heading, "xyyaw": float(xyyaw_loss(pred, target))}
 
 
-def _windows(logs: list[Trajectory], horizon_s: float, stride_s: float = 0.5):
+def coverage(logs: list[Trajectory]) -> str:
+    """How many test segments and start windows each horizon actually scores.
+
+    A segment shorter than the horizon contributes no windows at that horizon, so
+    the horizons are not all averaged over the same driving.
+    """
+    dt = logs[0].dt
+    total_s = sum(log.n_steps for log in logs) * dt
+    lines = [f"test: {len(logs)} segments, {total_s:.0f} s, dt {dt:.3f} s"]
+    for horizon_s in TEST_HORIZONS_S:
+        h = max(int(round(horizon_s / dt)), 1)
+        used = [log for log in logs if log.n_steps >= h]
+        n_windows = sum(log.n_steps - h + 1 for log in used)
+        dropped_s = sum(log.n_steps for log in logs if log.n_steps < h) * dt
+        lines.append(
+            f"  {horizon_s:g}s: {len(used)}/{len(logs)} segments, {n_windows} windows"
+            + (f", {len(logs) - len(used)} too short ({dropped_s:.0f} s dropped)" if len(used) < len(logs) else "")
+        )
+    lines.append(f"  full: {len(logs)}/{len(logs)} segments, one rollout each")
+    return "\n".join(lines)
+
+
+def _windows(logs: list[Trajectory], horizon_s: float, stride_s: float | None = None):
+    """Start windows whose horizon fits inside their segment.
+
+    The default (``stride_s=None``) starts one at every step, as in unicycle; test
+    metrics always use it. Plots may pass a coarser ``stride_s``.
+    """
     poses0, rates0, commands, targets = [], [], [], []
     dt = logs[0].dt
     h = max(int(round(horizon_s / dt)), 1)
-    stride = max(int(round(stride_s / dt)), 1)
+    stride = 1 if stride_s is None else max(int(round(stride_s / dt)), 1)
     for log in logs:
         if log.n_steps < h:
             continue
@@ -122,8 +149,14 @@ def family_summary(family: str) -> dict:
 
 
 def load_physics(device: torch.device | None = None) -> torch.nn.Module:
+    """The calibrated bicycle, fit on the train laps (never val or test)."""
     device = train_device() if device is None else device
-    model = make_model(PHYSICS).to(device)
+    train, _val, _test = load_split()
+    model = make_model(PHYSICS)
+    params = model.fit(train)
+    write_json(RUNS / PHYSICS / "params.json", params)
+    print("physics fit: " + "  ".join(f"{k} {v:.4g}" for k, v in params.items()), flush=True)
+    model.to(device)
     model.eval()
     return model
 

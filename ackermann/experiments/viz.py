@@ -105,9 +105,17 @@ def plot_rollout_paths(test_logs, device: torch.device) -> Path:
         ax.grid(True, alpha=0.3)
 
     handles, labels = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="upper center", ncol=4, frameon=True, fontsize=9)
-    fig.suptitle("10s Open-Loop Predicted vs. Ground-Truth Paths (Held-Out Test Laps)", fontsize=13, y=0.98)
-    fig.tight_layout(rect=[0, 0, 1, 0.92])
+    fig.suptitle("10s Open-Loop Predicted vs. Ground-Truth Paths (Held-Out Test Laps)", fontsize=13, y=0.985)
+    fig.legend(
+        handles,
+        labels,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 0.945),
+        ncol=4,
+        frameon=True,
+        fontsize=9,
+    )
+    fig.tight_layout(rect=[0, 0, 1, 0.86])
     out = OUT_DIR / "rollout_paths.png"
     fig.savefig(out, dpi=180, bbox_inches="tight")
     plt.close(fig)
@@ -300,7 +308,7 @@ def plot_dataset_split(train, val, test) -> Path:
                       color=SPLIT_COLORS[name], label=label)
     ax_split.plot([], [], color="#cccccc", linewidth=3, label=f"unused (v_x ≤ {MIN_VX:g} m/s)")
     ax_split.legend(loc="best", fontsize=8, framealpha=0.9)
-    ax_split.set_title("Held-out laps: every lap covers the whole track", fontsize=10)
+    ax_split.set_title("Stratified track sectors (train / val / test)", fontsize=10)
 
     used = train + val + test
     xy = np.concatenate([log.poses[:-1, :2] for log in used])

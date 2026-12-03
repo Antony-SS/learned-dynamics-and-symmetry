@@ -18,6 +18,9 @@ from ackermann.experiments.data import (
     _unique_csvs,
     load_split,
 )
+import ackermann.experiments.eval.metrics as eval_metrics
+import ackermann.experiments.train.lib as train_lib
+import ackermann.experiments.utils.params as params
 from ackermann.experiments.eval.metrics import _windows, load_physics
 from ackermann.experiments.train.lib import list_seeds, load_trained
 from ackermann.experiments.utils.params import EVAL, RUNS, run_dir
@@ -105,7 +108,7 @@ def plot_rollout_paths(test_logs, device: torch.device) -> Path:
         ax.grid(True, alpha=0.3)
 
     handles, labels = axes[0].get_legend_handles_labels()
-    fig.suptitle("10s Open-Loop Predicted vs. Ground-Truth Paths (Held-Out Test Laps)", fontsize=13, y=0.985)
+    fig.suptitle("10s Open-Loop Predicted vs. Ground-Truth Paths (Held-Out Test Sectors)", fontsize=13, y=0.985)
     fig.legend(
         handles,
         labels,
@@ -168,12 +171,12 @@ def plot_error_vs_horizon(test_logs, device: torch.device) -> Path:
             ax.plot(t_axis, mean, color=FAMILY_COLORS[fam], linewidth=2.0, label=FAMILY_LABELS[fam])
             ax.fill_between(t_axis, mean - std, mean + std, color=FAMILY_COLORS[fam], alpha=0.15)
 
-    ax_pos.set_title("Position MAE vs. Horizon (Test Laps)")
+    ax_pos.set_title("Position MAE vs. Horizon (Test Sectors)")
     ax_pos.set_xlabel("Horizon [s]")
     ax_pos.set_ylabel("Position MAE [m]")
     ax_pos.grid(True, alpha=0.3)
 
-    ax_hd.set_title("Heading MAE vs. Horizon (Test Laps)")
+    ax_hd.set_title("Heading MAE vs. Horizon (Test Sectors)")
     ax_hd.set_xlabel("Horizon [s]")
     ax_hd.set_ylabel("Heading MAE [deg]")
     ax_hd.grid(True, alpha=0.3)
@@ -251,7 +254,7 @@ def plot_training_curves() -> Path:
         ax.plot(epochs, mean, color=FAMILY_COLORS[fam], linewidth=2.0, label=FAMILY_LABELS[fam])
         ax.fill_between(epochs, mean - std, mean + std, color=FAMILY_COLORS[fam], alpha=0.15)
 
-    ax.set_title("Validation Loss on Held-Out Laps (5s xyyaw, Mean ± Std)")
+    ax.set_title("Validation Loss on Held-Out Validation Sectors (5s xyyaw, Mean ± Std)")
     ax.set_xlabel("Epoch")
     ax.set_ylabel("Validation Loss")
     ax.set_yscale("log")
@@ -331,10 +334,20 @@ def plot_dataset_split(train, val, test) -> Path:
     return out
 
 
+def _set_runs_dir(runs_dir: Path) -> None:
+    global RUNS, EVAL
+    resolved = runs_dir.resolve()
+    eval_dir = resolved / "eval"
+    RUNS = params.RUNS = train_lib.RUNS = eval_metrics.RUNS = resolved
+    EVAL = params.EVAL = eval_metrics.EVAL = eval_dir
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Ackermann figures")
     parser.add_argument("--dataset-only", action="store_true", help="only the track map (needs no checkpoints)")
+    parser.add_argument("--runs-dir", type=Path, default=RUNS, help="runs directory (default: runs/ackermann)")
     args = parser.parse_args()
+    _set_runs_dir(args.runs_dir)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     device = torch.device("cpu")
     train, val, test_logs = load_split()

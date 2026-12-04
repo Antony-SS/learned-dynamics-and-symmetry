@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from unicycle.experiments.data import MAX_LINEAR_VELOCITY
-from unicycle.experiments.models import NAIVE, PHYSICS, QUOTIENT, QUOTIENT_AUG, QUOTIENT_SYM
+from unicycle.experiments.models import ESCNN, NAIVE, PHYSICS, QUOTIENT, QUOTIENT_AUG, QUOTIENT_SYM
 
 HORIZON_S = 10.0
 TEST_HORIZONS_S = (1.0, 10.0, 30.0)
@@ -22,8 +22,8 @@ RUNS = Path(__file__).resolve().parents[3] / "runs" / "unicycle"
 EVAL = RUNS / "eval"
 VIZ = Path(__file__).resolve().parents[1] / "visualizations"
 
-FAMILIES = (PHYSICS, NAIVE, QUOTIENT, QUOTIENT_AUG, QUOTIENT_SYM)
-TRAIN_FAMILIES = (NAIVE, QUOTIENT, QUOTIENT_AUG, QUOTIENT_SYM)
+FAMILIES = (PHYSICS, NAIVE, QUOTIENT, QUOTIENT_AUG, QUOTIENT_SYM, ESCNN)
+TRAIN_FAMILIES = (NAIVE, QUOTIENT, QUOTIENT_AUG, QUOTIENT_SYM, ESCNN)
 
 
 def run_dir(family: str, seed: int) -> Path:

@@ -56,6 +56,14 @@ The same quotient MLP, averaged over the two Z₂ elements (identity and the lef
 - **Output:** averaged `(Δx, 0, Δθ, Δv, Δω)`.
 - **Measures:** hard morphological symmetry vs data-aug.
 
+### ESCNN C2-equivariant (`escnn`)
+
+An exactly equivariant steerable MLP built with `escnn` under the left–right reflection group $C_2$. It uses regular representations for hidden channels with equivariant ReLU activations and equivariant linear maps.
+
+- **Input:** 4-D quotient field `(v, ω, v_cmd, ω_cmd)`.
+- **Output:** 5-D field increment `(Δx, Δy, Δθ, Δv, Δω)`.
+- **Measures:** steerable group-convolutional / equivariant MLP architecture vs post-hoc group averaging.
+
 | family | class | prior | input | output |
 | --- | --- | --- | --- | --- |
 | (loaded) | `PhysicsUnicycle` | analytic unicycle | pose + command | next pose |
@@ -63,6 +71,7 @@ The same quotient MLP, averaged over the two Z₂ elements (identity and the lef
 | `quotient` | `BodyStep(BodyMlp(4), Quotient())` | SE(2) quotient | 4-D rates + cmd | Δx, Δy, Δθ, Δv, Δω |
 | `quotient_aug` | same as `quotient` | quotient + mirrored train | 4-D | Δx, Δy, Δθ, Δv, Δω |
 | `quotient_sym` | `BodyStep(SymmetricQuotientMLP(BodyMlp(4)), Quotient())` | quotient + Z₂ | 4-D, group average | Δx, Δy, Δθ, Δv, Δω |
+| `escnn` | `BodyStep(EscnnQuotientMLP(), Quotient())` | quotient + C₂ equivariant MLP | 4-D, steerable | Δx, Δy, Δθ, Δv, Δω |
 
 ```bash
 python -m unicycle.experiments.train.naive --seed 0

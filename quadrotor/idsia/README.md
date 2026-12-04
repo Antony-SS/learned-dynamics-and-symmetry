@@ -74,6 +74,16 @@ Same as `PhysQuotient`, plus Z₂×Z₂ Reynolds averaging on the residual.
 
 
 
+#### `PhysQuotientEscnn` (`phys_quotient_escnn`)
+
+Same as `PhysQuotient`, using an `escnn` steerable MLP (`EscnnQuadMLP`) equivariant under the Klein four-group $Z_2 \times Z_2$ (body $xz$ and $yz$ airframe mirrors, permuting the four rotors in a regular representation).
+
+- **Input:** 13-D quotient, steerable $Z_2 \times Z_2$ field.
+- **Output:** equivariant body residual after frozen RK4.
+- **Measures:** steerable equivariant architecture vs Reynolds averaging (`PhysQuotientSym`).
+
+
+
 #### `SymmetryQuadDynamicsNet` (`sym_quad_dynamics`)
 
 No Crazyflie force or torque model. The network predicts the whole step, and we only enforce rigid-body composition and airframe symmetry. It tests **symmetry as the only prior**.
@@ -83,15 +93,27 @@ No Crazyflie force or torque model. The network predicts the whole step, and we 
 - **Measures:** can quotient + Z₂×Z₂ match (or beat) their analytic physics **without** mass, inertia, or motor mixing?
 
 
-| family              | class                     | prior                | input                  | output                       |
-| ------------------- | ------------------------- | -------------------- | ---------------------- | ---------------------------- |
-| `physics` (loaded)  | `PhysQuadModel`           | analytic RK4         | world 12-D + `Ω`       | next world 12-D              |
-| `phys_res` (loaded) | `PhysResQuadModel`        | RK4 + world leftover | norm. world 12-D + `Ω` | world `x_phys + Δx`          |
-| `phys_res_retrain`  | `PhysResQuadModel`        | RK4 + world leftover | norm. world 12-D + `Ω` | world `x_phys + Δx`          |
-| `phys_quotient`     | `PhysQuotient`            | RK4 + leftover       | quotient 13-D          | body 12-D after RK4          |
-| `phys_quotient_aug` | `PhysQuotientAug`         | RK4 + leftover       | quotient 13-D, mirror-augmented data | body 12-D after RK4 |
-| `phys_quotient_sym` | `PhysQuotientSym`         | RK4 + leftover       | quotient 13-D, orbit   | body 12-D after RK4          |
-| `sym_quad_dynamics` | `SymmetryQuadDynamicsNet` | rigid-body Exp only  | quotient 13-D, orbit   | body 12-D from current state |
+
+#### `EscnnQuadDynamicsNet` (`escnn_quad_dynamics`)
+
+Same rigid-body integration without the Crazyflie physics model, replacing `Orbit(NaiveResidual)` with `EscnnQuadMLP` (steerable $Z_2 \times Z_2$-equivariant MLP).
+
+- **Input:** 13-D quotient, steerable $Z_2 \times Z_2$ field.
+- **Output:** equivariant body `(Δp, Δv, Δθ, Δω)`, integrated from the **current** state (`apply_body_dx` with no RK4).
+- **Measures:** steerable $Z_2 \times Z_2$-equivariant dynamics without an analytic vehicle model.
+
+
+| family                | class                     | prior                | input                              | output                       |
+| --------------------- | ------------------------- | -------------------- | ---------------------------------- | ---------------------------- |
+| `physics` (loaded)    | `PhysQuadModel`           | analytic RK4         | world 12-D + `Ω`                   | next world 12-D              |
+| `phys_res` (loaded)   | `PhysResQuadModel`        | RK4 + world leftover | norm. world 12-D + `Ω`             | world `x_phys + Δx`          |
+| `phys_res_retrain`    | `PhysResQuadModel`        | RK4 + world leftover | norm. world 12-D + `Ω`             | world `x_phys + Δx`          |
+| `phys_quotient`       | `PhysQuotient`            | RK4 + leftover       | quotient 13-D                      | body 12-D after RK4          |
+| `phys_quotient_aug`   | `PhysQuotientAug`         | RK4 + leftover       | quotient 13-D, mirror-augmented data | body 12-D after RK4        |
+| `phys_quotient_sym`   | `PhysQuotientSym`         | RK4 + leftover       | quotient 13-D, orbit               | body 12-D after RK4          |
+| `phys_quotient_escnn` | `PhysQuotientEscnn`       | RK4 + Z₂×Z₂ escnn    | quotient 13-D, steerable           | body 12-D after RK4          |
+| `sym_quad_dynamics`   | `SymmetryQuadDynamicsNet` | rigid-body Exp only  | quotient 13-D, orbit               | body 12-D from current state |
+| `escnn_quad_dynamics` | `EscnnQuadDynamicsNet`    | rigid-body Exp + escnn | quotient 13-D, steerable         | body 12-D from current state |
 
 
 ```bash
@@ -99,9 +121,13 @@ python -m quadrotor.idsia.data.fetch
 python -m quadrotor.idsia.train.phys_res_retrain --seed 0
 python -m quadrotor.idsia.train.phys_quotient --seed 0
 python -m quadrotor.idsia.train.phys_quotient_aug --seed 0
+python -m quadrotor.idsia.train.phys_quotient_escnn --seed 0
+python -m quadrotor.idsia.train.escnn_quad_dynamics --seed 0
 python -m quadrotor.idsia.eval.phys_res_retrain --all
 python -m quadrotor.idsia.eval.phys_quotient --all
 python -m quadrotor.idsia.eval.phys_quotient_aug --all
+python -m quadrotor.idsia.eval.phys_quotient_escnn --all
+python -m quadrotor.idsia.eval.escnn_quad_dynamics --all
 python -m quadrotor.idsia.eval.baselines
 python -m quadrotor.idsia.visualizations.interactive
 ```

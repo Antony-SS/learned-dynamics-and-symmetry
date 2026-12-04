@@ -6,7 +6,12 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+from escnn import group, gspaces
+from escnn import nn as enn
+
 from ackermann.symmetry import (
+    GROUP_DX_SIGN,
+    GROUP_FEAT_SIGN,
     INCREMENT_DIM,
     WHEELBASE,
     Quotient,
@@ -24,8 +29,9 @@ NAIVE = "naive"
 QUOTIENT = "quotient"
 QUOTIENT_AUG = "quotient_aug"
 QUOTIENT_SYM = "quotient_sym"
+ESCNN = "escnn"
 PHYSICS = "physics"
-TRAIN_FAMILIES = (NAIVE, QUOTIENT, QUOTIENT_AUG, QUOTIENT_SYM)
+TRAIN_FAMILIES = (NAIVE, QUOTIENT, QUOTIENT_AUG, QUOTIENT_SYM, ESCNN)
 FAMILIES = (PHYSICS,) + TRAIN_FAMILIES
 
 
@@ -46,6 +52,72 @@ class BodyMlp(nn.Module):
 
     def forward(self, features: torch.Tensor) -> torch.Tensor:
         return self.out(self.mlp(features))
+
+
+class EscnnQuotientMLP(nn.Module):
+    """Exactly equivariant R^6 -> R^6 network under left-right reflection.
+
+    Input:
+        (v_x, v_y, omega, steer, throttle, brake)
+
+    Output:
+        (rho_x, rho_y, phi, dv_x, dv_y, domega)
+
+    Uses 64 hidden channels, 3 hidden layers, and ReLU.
+    Hidden channels use regular representations of C2 so pointwise ReLU is
+    exactly equivariant.
+    """
+
+    requires_symmetric_feature_stats = True
+
+    def __init__(self, hidden: int = HIDDEN, n_hidden: int = N_HIDDEN) -> None:
+        super().__init__()
+        if hidden % 2:
+            raise ValueError("hidden must be even")
+
+        self.gspace = gspaces.no_base_space(group.cyclic_group(2))
+        trivial = self.gspace.trivial_repr
+        sign = self.gspace.fibergroup.irrep(1)
+        regular = self.gspace.regular_repr
+
+        # Input: (vx, vy, omega, steer, throttle, brake)
+        self.in_type = enn.FieldType(self.gspace, [trivial, sign, sign, sign, trivial, trivial])
+        self.hidden_type = enn.FieldType(self.gspace, [regular] * (hidden // 2))
+
+        # Output: (dx, dy, dtheta, dvx, dvy, domega)
+        self.out_type = enn.FieldType(self.gspace, [trivial, sign, sign, trivial, sign, sign])
+
+        self.hidden_layers = nn.ModuleList()
+        self.activations = nn.ModuleList()
+        current_type = self.in_type
+        for _ in range(int(n_hidden)):
+            self.hidden_layers.append(enn.Linear(current_type, self.hidden_type))
+            self.activations.append(enn.ReLU(self.hidden_type))
+            current_type = self.hidden_type
+
+        self.out = enn.Linear(current_type, self.out_type)
+        with torch.no_grad():
+            self.out.weights.zero_()
+            if self.out.bias is not None:
+                self.out.bias.zero_()
+
+        self.register_buffer("feat_sign", torch.tensor(GROUP_FEAT_SIGN, dtype=torch.float32))
+        self.register_buffer("dx_sign", torch.tensor(GROUP_DX_SIGN, dtype=torch.float32))
+
+    def forward(self, features: torch.Tensor) -> torch.Tensor:
+        x = enn.GeometricTensor(features, self.in_type)
+        for linear, activation in zip(self.hidden_layers, self.activations):
+            x = activation(linear(x))
+        return self.out(x).tensor
+
+    @torch.no_grad()
+    def equivariance_error(self, features: torch.Tensor) -> torch.Tensor:
+        """Maximum absolute reflection-equivariance error."""
+        mirrored_features = features * self.feat_sign[1]
+        prediction = self(features)
+        mirrored_prediction = self(mirrored_features)
+        expected = prediction * self.dx_sign[1]
+        return (mirrored_prediction - expected).abs().max()
 
 
 class BodyStep(nn.Module):
@@ -73,7 +145,7 @@ class BodyStep(nn.Module):
         self.register_buffer("feat_scale", torch.ones(dim))
 
     def set_feature_stats(self, mean: torch.Tensor, scale: torch.Tensor) -> None:
-        if isinstance(self.neural, SymmetricQuotientMLP):
+        if (isinstance(self.neural, SymmetricQuotientMLP) or getattr(self.neural, "requires_symmetric_feature_stats", False)):
             mean, scale = symmetrize_feature_stats(mean, scale)
         with torch.no_grad():
             self.feat_mean.copy_(mean.reshape_as(self.feat_mean).to(self.feat_mean))
@@ -176,4 +248,6 @@ def make_model(family: str) -> nn.Module:
         return BodyStep(BodyMlp(Quotient.dim), Quotient())
     if family == QUOTIENT_SYM:
         return BodyStep(SymmetricQuotientMLP(BodyMlp(Quotient.dim)), Quotient())
+    if family == ESCNN:
+        return BodyStep(EscnnQuotientMLP(), Quotient())
     raise ValueError(f"unknown family {family}")

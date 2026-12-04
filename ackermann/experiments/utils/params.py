@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ackermann.experiments.models import NAIVE, PHYSICS, QUOTIENT, QUOTIENT_AUG, QUOTIENT_SYM
+from ackermann.experiments.models import ESCNN, NAIVE, PHYSICS, QUOTIENT, QUOTIENT_AUG, QUOTIENT_SYM
 
 HORIZON_S = 5.0
 TEST_HORIZONS_S = (1.0, 5.0, 10.0)
@@ -18,8 +18,8 @@ SEEDS = (0, 1, 2, 3, 4)
 RUNS = Path(__file__).resolve().parents[3] / "runs" / "ackermann"
 EVAL = RUNS / "eval"
 
-FAMILIES = (PHYSICS, NAIVE, QUOTIENT, QUOTIENT_AUG, QUOTIENT_SYM)
-TRAIN_FAMILIES = (NAIVE, QUOTIENT, QUOTIENT_AUG, QUOTIENT_SYM)
+FAMILIES = (PHYSICS, NAIVE, QUOTIENT, QUOTIENT_AUG, QUOTIENT_SYM, ESCNN)
+TRAIN_FAMILIES = (NAIVE, QUOTIENT, QUOTIENT_AUG, QUOTIENT_SYM, ESCNN)
 
 
 def run_dir(family: str, seed: int) -> Path:

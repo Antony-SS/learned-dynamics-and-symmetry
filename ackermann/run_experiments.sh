@@ -11,7 +11,7 @@ cd "$ROOT_DIR"
 PYTHON="${PYTHON:-.venv/bin/python}"
 DEVICE="${DEVICE:-auto}"
 SEEDS="${SEEDS:-0 1 2 3 4}"
-FAMILIES=(naive quotient quotient_aug quotient_sym)
+FAMILIES=(naive quotient quotient_aug quotient_sym escnn)
 
 EXTRA_TRAIN_ARGS=()
 if [[ -n "${EPOCHS:-}" ]]; then

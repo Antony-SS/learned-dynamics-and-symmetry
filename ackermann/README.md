@@ -56,8 +56,9 @@ This differs from the quadrotor on purpose. There, IDSIA's physics outputs a nex
 | `quotient`     | quotient 6-D                       | physics + unconstrained MLP correction                               |
 | `quotient_aug` | quotient 6-D                       | same as `quotient`, trained on train logs plus their mirror images   |
 | `quotient_sym` | quotient 6-D                       | physics + Z₂-averaged MLP correction, exactly mirror-equivariant     |
+| `escnn`        | quotient 6-D                       | physics + C₂-equivariant steerable MLP (`EscnnQuotientMLP`)          |
 
-All four learned models share the same frozen physics (fit on the unmirrored train logs) and differ only in the correction network and its input.
+All five learned models share the same frozen physics (fit on the unmirrored train logs) and differ only in the correction network and its input.
 
 ### Physics baseline
 

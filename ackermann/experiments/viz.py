@@ -34,6 +34,7 @@ FAMILY_LABELS = {
     "quotient": "Quot",
     "quotient_aug": "Quot+Aug",
     "quotient_sym": "Quot+Sym",
+    "escnn": "ESCNN",
 }
 
 FAMILY_COLORS = {
@@ -42,6 +43,7 @@ FAMILY_COLORS = {
     "quotient": "#9467bd",
     "quotient_aug": "#ff7f0e",
     "quotient_sym": "#2ca02c",
+    "escnn": "#1f77b4",
 }
 
 
@@ -67,7 +69,9 @@ def plot_rollout_paths(test_logs, device: torch.device) -> Path:
     long_logs = sorted(test_logs, key=lambda l: l.n_steps, reverse=True)[:4]
 
     models = {"physics": load_physics(device)}
-    for fam in ("naive", "quotient", "quotient_aug", "quotient_sym"):
+    for fam in params.TRAIN_FAMILIES:
+        if not list_seeds(fam):
+            continue
         seed = _best_seed(fam)
         models[fam] = load_trained(fam, seed, device=device)
 
@@ -155,8 +159,10 @@ def plot_error_vs_horizon(test_logs, device: torch.device) -> Path:
     ax_hd.plot(t_axis, p_hd, "--", color=FAMILY_COLORS["physics"], linewidth=2.0, label=FAMILY_LABELS["physics"])
 
     # Learned families
-    for fam in ("naive", "quotient", "quotient_aug", "quotient_sym"):
+    for fam in params.TRAIN_FAMILIES:
         seeds = list_seeds(fam)
+        if not seeds:
+            continue
         pos_runs, hd_runs = [], []
         for s in seeds:
             pe, he = rollout_curves(load_trained(fam, s, device=device))
@@ -192,11 +198,16 @@ def plot_error_vs_horizon(test_logs, device: torch.device) -> Path:
 def plot_summary_bars() -> Path:
     """Plot 1s / 5s / 10s bar comparison from saved eval JSONs."""
     horizons = ["1s", "5s", "10s"]
-    families = ["physics", "naive", "quotient", "quotient_aug", "quotient_sym"]
+    families = [
+        fam
+        for fam in params.FAMILIES
+        if (fam == "physics" and (EVAL / "physics" / "seed_0" / "test.json").is_file())
+        or (fam != "physics" and (EVAL / fam / "summary.json").is_file())
+    ]
 
     fig, (ax_pos, ax_hd) = plt.subplots(1, 2, figsize=(12, 4.5))
     x = np.arange(len(horizons))
-    width = 0.15
+    width = 0.75 / max(len(families), 1)
 
     for i, fam in enumerate(families):
         pos_m, pos_s, hd_m, hd_s = [], [], [], []
@@ -238,10 +249,12 @@ def plot_summary_bars() -> Path:
 
 
 def plot_training_curves() -> Path:
-    """Plot validation loss vs epoch for the 4 learned families."""
+    """Plot validation loss vs epoch for the learned families."""
     fig, ax = plt.subplots(figsize=(7, 4.5))
-    for fam in ("naive", "quotient", "quotient_aug", "quotient_sym"):
+    for fam in params.TRAIN_FAMILIES:
         curves = sorted((RUNS / fam).glob("seed_*/curve.json"))
+        if not curves:
+            continue
         vals = []
         epochs = None
         for c in curves:

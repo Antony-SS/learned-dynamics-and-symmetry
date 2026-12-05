@@ -15,8 +15,11 @@ quadrotor/idsia/out/
 unicycle/experiments/out/
 unicycle/experiments/visualizations/stills/
 unicycle/experiments/visualizations/gifs/
+unicycle/experiments/visualizations/*.pdf
+figures/
+
 *.png
 *.pt
 *.html
 !unicycle/experiments/visualizations/interactive/index.html
-!quadrotor/idsia/visualizations/interactive/index.html
+!quadrotor/idsia/visualizations/interactive/index.htmlunicycle/experiments/visualizations/long_exposure/.cache/

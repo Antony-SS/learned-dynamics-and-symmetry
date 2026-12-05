@@ -121,7 +121,7 @@
       <div class="plots" id="plots"></div>
     </div>
   </div>
-  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <script src="/plotly.min.js"></script>
   <script>
     const $ = (id) => document.getElementById(id);
     const CHANNELS = [
@@ -153,9 +153,9 @@
     function scene(camera) {
       return {
         aspectmode: "data",
-        xaxis: Object.assign({ title: "x (m)" }, AXIS),
-        yaxis: Object.assign({ title: "y (m)" }, AXIS),
-        zaxis: Object.assign({ title: "z (m)" }, AXIS),
+        xaxis: Object.assign({ title: { text: "x (m)" } }, AXIS),
+        yaxis: Object.assign({ title: { text: "y (m)" } }, AXIS),
+        zaxis: Object.assign({ title: { text: "z (m)" } }, AXIS),
         camera: camera || { eye: { x: 1.6, y: 1.4, z: 0.9 } },
       };
     }

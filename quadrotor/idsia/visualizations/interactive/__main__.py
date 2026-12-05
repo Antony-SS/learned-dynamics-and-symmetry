@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import numpy as np
+import plotly
 import torch
 
 from quadrotor.geometry import _integrate
@@ -19,6 +20,8 @@ from quadrotor.idsia.train.lib import load_trained
 from quadrotor.idsia.utils.idsia_training_reproduction_params import PHYS_RES, TRAIN_FAMILIES, run_roots
 
 PAGE = Path(__file__).resolve().parent / "index.html"
+# Plotly ships inside the Python plotly package; serve it so the page works offline.
+PLOTLY_JS = Path(plotly.__file__).resolve().parent / "package_data" / "plotly.min.js"
 HOST = "127.0.0.1"
 PORT = 8766
 HISTORY_S = 1.0
@@ -165,6 +168,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if parsed.path == "/plotly.min.js":
+            data = PLOTLY_JS.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/javascript; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "max-age=86400")
             self.end_headers()
             self.wfile.write(data)
             return

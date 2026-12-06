@@ -21,6 +21,7 @@ from ackermann.experiments.data import (
 import ackermann.experiments.eval.metrics as eval_metrics
 import ackermann.experiments.train.lib as train_lib
 import ackermann.experiments.utils.params as params
+from ackermann.experiments.eval.mae_vs_horizon import _load_model
 from ackermann.experiments.eval.metrics import _windows, load_physics
 from ackermann.experiments.train.lib import list_seeds, load_trained
 from ackermann.experiments.utils.params import EVAL, RUNS, run_dir
@@ -34,6 +35,7 @@ FAMILY_LABELS = {
     "quotient": "Quot",
     "quotient_aug": "Quot+Aug",
     "quotient_sym": "Quot+Sym",
+    "escnn": "E-CNN",
 }
 
 FAMILY_COLORS = {
@@ -42,6 +44,7 @@ FAMILY_COLORS = {
     "quotient": "#9467bd",
     "quotient_aug": "#ff7f0e",
     "quotient_sym": "#2ca02c",
+    "escnn": "#1f77b4",
 }
 
 
@@ -67,12 +70,14 @@ def plot_rollout_paths(test_logs, device: torch.device) -> Path:
     long_logs = sorted(test_logs, key=lambda l: l.n_steps, reverse=True)[:4]
 
     models = {"physics": load_physics(device)}
-    for fam in ("naive", "quotient", "quotient_aug", "quotient_sym"):
+    for fam in ("naive", "quotient", "quotient_aug", "quotient_sym", "escnn"):
+        if not (RUNS / fam).is_dir():
+            continue
         seed = _best_seed(fam)
-        models[fam] = load_trained(fam, seed, device=device)
+        models[fam] = _load_model(fam, seed, device)
 
     horizon_s = 10.0
-    fig, axes = plt.subplots(2, 2, figsize=(12, 10))
+    fig, axes = plt.subplots(2, 2, figsize=(12, 11), layout="constrained")
     axes = axes.ravel()
 
     for ax, log in zip(axes, long_logs):
@@ -102,23 +107,22 @@ def plot_rollout_paths(test_logs, device: torch.device) -> Path:
             )
 
         ax.set_aspect("equal")
-        ax.set_title(f"{log.name} ({h * log.dt:.1f}s rollout)", fontsize=10)
+        lap_label = Path(log.path).stem
+        ax.set_title(f"{lap_label} ({h * log.dt:.1f}s rollout)", fontsize=10, pad=8)
         ax.set_xlabel("posE [m]")
         ax.set_ylabel("posN [m]")
         ax.grid(True, alpha=0.3)
 
     handles, labels = axes[0].get_legend_handles_labels()
-    fig.suptitle("10s Open-Loop Predicted vs. Ground-Truth Paths (Held-Out Test Sectors)", fontsize=13, y=0.985)
+    fig.suptitle("10s Open-Loop Predicted vs. Ground-Truth Paths (Held-Out Test Sectors)", fontsize=13)
     fig.legend(
         handles,
         labels,
-        loc="upper center",
-        bbox_to_anchor=(0.5, 0.945),
+        loc="outside lower center",
         ncol=4,
         frameon=True,
         fontsize=9,
     )
-    fig.tight_layout(rect=[0, 0, 1, 0.86])
     out = OUT_DIR / "rollout_paths.png"
     fig.savefig(out, dpi=180, bbox_inches="tight")
     plt.close(fig)
@@ -334,6 +338,191 @@ def plot_dataset_split(train, val, test) -> Path:
     return out
 
 
+@torch.no_grad()
+def plot_error_heatmaps(
+    logs,
+    device: torch.device,
+    horizon_s: float = 5.0,
+    *,
+    prefix: str = "error_heatmap",
+    scope_label: str = "Test Sectors",
+) -> tuple[Path, Path]:
+    """Spatial heatmaps of ``horizon_s`` endpoint position error:
+    (1) averaged across all 5 methods, and (2) one panel per method.
+    """
+    pose, rates, command, target, dt, _h = _windows(logs, horizon_s, stride_s=0.25)
+    xy = pose[:, :2].numpy()
+
+    # Background track outline
+    bg_x, bg_y = [], []
+    for path in _unique_csvs(DEFAULT_ROOT)[:3]:
+        frame = _read_stanford_csv(path).iloc[::STRIDE]
+        bg_x.append(frame["posE_m"].to_numpy(dtype=float))
+        bg_y.append(frame["posN_m"].to_numpy(dtype=float))
+    bg_x, bg_y = np.concatenate(bg_x), np.concatenate(bg_y)
+
+    def window_pos_err(model) -> np.ndarray:
+        preds = []
+        for start in range(0, len(pose), 256):
+            preds.append(
+                model.rollout(
+                    pose[start : start + 256].to(device),
+                    rates[start : start + 256].to(device),
+                    command[start : start + 256].to(device),
+                    dt,
+                ).cpu()
+            )
+        pred = torch.cat(preds, dim=0)
+        return torch.linalg.vector_norm(pred[:, -1, :2] - target[:, -1, :2], dim=-1).numpy()
+
+    families = ["physics", "naive", "quotient", "quotient_aug", "quotient_sym"]
+    err_by_fam: dict[str, np.ndarray] = {}
+    err_by_fam["physics"] = window_pos_err(load_physics(device))
+    for fam in ("naive", "quotient", "quotient_aug", "quotient_sym"):
+        runs = [window_pos_err(load_trained(fam, s, device=device)) for s in list_seeds(fam)]
+        err_by_fam[fam] = np.mean(runs, axis=0)
+
+    overall = np.mean(list(err_by_fam.values()), axis=0)
+    vmax_all = float(np.percentile(overall, 98))
+
+    # 1. Overall heatmap across all methods
+    fig, ax = plt.subplots(figsize=(6.5, 7.5))
+    ax.scatter(bg_x, bg_y, s=0.5, color="#dddddd", linewidths=0, rasterized=True, zorder=1)
+    sc = ax.scatter(
+        xy[:, 0], xy[:, 1], c=overall, cmap="inferno", vmin=0.0, vmax=vmax_all,
+        s=6, alpha=0.85, linewidths=0, rasterized=True, zorder=3,
+    )
+    fig.colorbar(sc, ax=ax, shrink=0.75, label=f"{horizon_s:g}s Position Error [m]")
+    ax.set_aspect("equal")
+    ax.set_title(f"Mean {horizon_s:g}s Error Across All Methods ({scope_label})")
+    ax.set_xlabel("posE [m]")
+    ax.set_ylabel("posN [m]")
+    ax.grid(True, alpha=0.3)
+    out_overall = OUT_DIR / f"{prefix}_overall.png"
+    fig.savefig(out_overall, dpi=180, bbox_inches="tight")
+    plt.close(fig)
+
+    # 2. Per-method heatmaps with shared color scale
+    all_errs = np.concatenate(list(err_by_fam.values()))
+    vmax_fam = float(np.percentile(all_errs, 98))
+    fig, axes = plt.subplots(1, len(families), figsize=(21, 5.5), sharex=True, sharey=True)
+    for ax, fam in zip(axes, families):
+        ax.scatter(bg_x, bg_y, s=0.4, color="#dddddd", linewidths=0, rasterized=True, zorder=1)
+        sc = ax.scatter(
+            xy[:, 0], xy[:, 1], c=err_by_fam[fam], cmap="inferno", vmin=0.0, vmax=vmax_fam,
+            s=5, alpha=0.85, linewidths=0, rasterized=True, zorder=3,
+        )
+        ax.set_aspect("equal")
+        ax.set_title(f"{FAMILY_LABELS[fam]}\nmean {err_by_fam[fam].mean():.2f} m", fontsize=10)
+        ax.set_xlabel("posE [m]")
+        ax.grid(True, alpha=0.3)
+    axes[0].set_ylabel("posN [m]")
+    fig.subplots_adjust(right=0.93, wspace=0.08)
+    cbar_ax = fig.add_axes([0.94, 0.15, 0.012, 0.7])
+    fig.colorbar(sc, cax=cbar_ax, label=f"{horizon_s:g}s Position Error [m]")
+    fig.suptitle(f"{horizon_s:g}s Open-Loop Position Error by Method ({scope_label}, Mean over Seeds)", fontsize=12, y=0.98)
+    out_by_method = OUT_DIR / f"{prefix}_by_method.png"
+    fig.savefig(out_by_method, dpi=180, bbox_inches="tight")
+    plt.close(fig)
+
+    return out_overall, out_by_method
+
+
+@torch.no_grad()
+def plot_regime_breakdown(test_logs, device: torch.device, horizon_s: float = 5.0) -> Path:
+    """Plot 5s position and heading MAE binned by (left) mean |steering| quintile
+    and (right) mean speed v_x quintile, mean +- std over seeds (like Fig. 3 in the paper).
+    """
+    pose, rates, command, target, dt, _h = _windows(test_logs, horizon_s, stride_s=0.25)
+
+    # Compute per-window regime metrics over the rollout horizon
+    # command: (N, H, 3) -> steer is index 0; rates is only initial, so use |steer| and |dtheta|/dt or speed from target poses
+    mean_steer_deg = np.degrees(command[..., 0].abs().mean(dim=-1).numpy())
+    # Approximate window mean speed from ground-truth pose displacements
+    disp = torch.linalg.vector_norm(target[:, 1:, :2] - target[:, :-1, :2], dim=-1) / dt
+    mean_speed = disp.mean(dim=-1).numpy()
+
+    def window_errors(model) -> tuple[np.ndarray, np.ndarray]:
+        preds = []
+        for start in range(0, len(pose), 256):
+            preds.append(
+                model.rollout(
+                    pose[start : start + 256].to(device),
+                    rates[start : start + 256].to(device),
+                    command[start : start + 256].to(device),
+                    dt,
+                ).cpu()
+            )
+        pred = torch.cat(preds, dim=0)
+        pos_err = torch.linalg.vector_norm(pred[:, -1, :2] - target[:, -1, :2], dim=-1).numpy()
+        hd_err = np.degrees(wrap_angle(pred[:, -1, 2] - target[:, -1, 2]).abs().numpy())
+        return pos_err, hd_err
+
+    families = ["physics", "naive", "quotient", "quotient_aug", "quotient_sym"]
+    pos_by_fam: dict[str, np.ndarray] = {}
+    hd_by_fam: dict[str, np.ndarray] = {}
+    pos_by_fam["physics"], hd_by_fam["physics"] = window_errors(load_physics(device))
+    for fam in ("naive", "quotient", "quotient_aug", "quotient_sym"):
+        runs = [window_errors(load_trained(fam, s, device=device)) for s in list_seeds(fam)]
+        pos_by_fam[fam] = np.stack([r[0] for r in runs])  # (S, N)
+        hd_by_fam[fam] = np.stack([r[1] for r in runs])   # (S, N)
+
+    n_bins = 5
+    steer_edges = np.quantile(mean_steer_deg, np.linspace(0, 1, n_bins + 1))
+    speed_edges = np.quantile(mean_speed, np.linspace(0, 1, n_bins + 1))
+    steer_bin = np.clip(np.digitize(mean_steer_deg, steer_edges[1:-1]), 0, n_bins - 1)
+    speed_bin = np.clip(np.digitize(mean_speed, speed_edges[1:-1]), 0, n_bins - 1)
+
+    steer_labels = [f"Q{b+1}\n{steer_edges[b]:.1f}–{steer_edges[b+1]:.1f}°" for b in range(n_bins)]
+    speed_labels = [f"Q{b+1}\n{speed_edges[b]:.0f}–{speed_edges[b+1]:.0f}" for b in range(n_bins)]
+
+    fig, axes = plt.subplots(2, 2, figsize=(13, 8.5))
+    xs = np.arange(n_bins)
+
+    for col, (bins, xlabels, xlabel) in enumerate((
+        (steer_bin, steer_labels, "Mean |steering| quintile [deg]"),
+        (speed_bin, speed_labels, "Mean speed quintile [m/s]"),
+    )):
+        for row, (err_dict, ylabel) in enumerate((
+            (pos_by_fam, f"{horizon_s:g}s Position MAE [m]"),
+            (hd_by_fam, f"{horizon_s:g}s Heading MAE [deg]"),
+        )):
+            ax = axes[row, col]
+            for fam in families:
+                arr = err_dict[fam]
+                ls = "--" if fam == "physics" else "-"
+                marker = "o" if fam != "physics" else "s"
+                if arr.ndim == 1:
+                    vals = [arr[bins == b].mean() for b in range(n_bins)]
+                    ax.plot(xs, vals, linestyle=ls, marker=marker, markersize=5, linewidth=2.0,
+                            color=FAMILY_COLORS[fam], label=FAMILY_LABELS[fam])
+                else:
+                    # (S, N) -> per-seed mean in each bin -> mean +- std across seeds
+                    seed_vals = np.array([[arr[s, bins == b].mean() for b in range(n_bins)] for s in range(arr.shape[0])])
+                    m = seed_vals.mean(axis=0)
+                    sd = seed_vals.std(axis=0)
+                    ax.plot(xs, m, linestyle=ls, marker=marker, markersize=5, linewidth=2.0,
+                            color=FAMILY_COLORS[fam], label=FAMILY_LABELS[fam])
+                    ax.fill_between(xs, m - sd, m + sd, color=FAMILY_COLORS[fam], alpha=0.15)
+            ax.set_xticks(xs)
+            ax.set_xticklabels(xlabels, fontsize=8.5)
+            ax.set_ylabel(ylabel)
+            if row == 1:
+                ax.set_xlabel(xlabel)
+            ax.grid(True, alpha=0.3)
+
+    axes[0, 0].set_title("Breakdown by Turn Sharpness (Curvature)")
+    axes[0, 1].set_title("Breakdown by Speed")
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, 0.96), ncol=5, frameon=True, fontsize=9)
+    fig.suptitle(f"{horizon_s:g}s Open-Loop Error Breakdown by Curvature & Speed (Test Sectors, Mean ± Std)", fontsize=12, y=0.995)
+    fig.tight_layout(rect=[0, 0, 1, 0.91])
+    out = OUT_DIR / "breakdown_by_regime.png"
+    fig.savefig(out, dpi=180, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
 def _set_runs_dir(runs_dir: Path) -> None:
     global RUNS, EVAL
     resolved = runs_dir.resolve()
@@ -360,6 +549,15 @@ def main() -> None:
     print(" ->", plot_error_vs_horizon(test_logs, device))
     print(" ->", plot_summary_bars())
     print(" ->", plot_training_curves())
+    out_overall, out_by_method = plot_error_heatmaps(test_logs, device)
+    print(" ->", out_overall)
+    print(" ->", out_by_method)
+    out_all_overall, out_all_method = plot_error_heatmaps(
+        train + val + test_logs, device, prefix="error_heatmap_full_track", scope_label="Whole Track"
+    )
+    print(" ->", out_all_overall)
+    print(" ->", out_all_method)
+    print(" ->", plot_regime_breakdown(test_logs, device))
 
 
 if __name__ == "__main__":

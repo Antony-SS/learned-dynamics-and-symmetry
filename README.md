@@ -50,6 +50,33 @@ uv run python -m unicycle.experiments.interactive
 
 Open `unicycle/experiments/train/train.ipynb` or `quadrotor/idsia/train/train.ipynb` with the `.venv` kernel.
 
+## Evaluation & Figures (from `runs.zip`)
+
+To reproduce the evaluation plots from the pre-trained checkpoints in `runs.zip` without retraining, unzip `runs.zip` from the repository root (this populates `runs/ackermann`, `runs/quadrotor`, and `runs/unicycle`):
+
+```bash
+unzip runs.zip
+```
+
+Then generate the MAE-vs-horizon figures (`figures/*.png` and `figures/*.pdf`) and summary JSONs (`results/`):
+
+```bash
+# Quadrotor (Melon test set; requires `quadrotor.idsia.data.fetch` first)
+uv run python -m quadrotor.idsia.eval.mae_vs_horizon --rerun
+
+# Unicycle (Robotarium test set; requires Robotarium data at `../robotarium-capstone-data/...`)
+uv run python -m unicycle.experiments.eval.mae_vs_horizon --rerun
+
+# Ackermann (Stanford DDL stratified sectors; requires `ackermann.data.fetch` first)
+uv run python -m ackermann.experiments.eval.mae_vs_horizon --rerun
+```
+
+Once `results/*_mae_vs_h.json` exists, re-running without `--rerun` redraws the figures immediately from the cached JSON. For additional Ackermann plots (10 s rollout paths, spatial error heatmaps, and curvature/speed breakdowns under `ackermann/experiments/visualizations/`):
+
+```bash
+uv run python -m ackermann.experiments.viz
+```
+
 The IDSIA benchmark is from Busetto et al., *Control Engineering Practice* 172 (2026), 106871.
 
 ## License

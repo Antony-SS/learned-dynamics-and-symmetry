@@ -22,12 +22,16 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
+import torch.nn as nn
+import torch.nn.functional as F
 
 from quadrotor.evaluate import benchmark_mae
 from quadrotor.idsia.baselines import load_physics
 from quadrotor.idsia.data import load_idsia_prepared
 from quadrotor.idsia.train.lib import load_trained
-from quadrotor.idsia.utils.idsia_training_reproduction_params import eval_dir
+from quadrotor.idsia.train.models import PhysicsResidual
+from quadrotor.idsia.utils.idsia_training_reproduction_params import eval_dir, run_dir
+from quadrotor.symmetry import Quotient
 
 ROOT = Path(__file__).resolve().parents[3]
 RESULTS = ROOT / "results" / "quad_mae_vs_h"
@@ -41,6 +45,7 @@ MODELS = {
     "phys_quotient": ("Quot", "#d62728", ":", "D"),
     "phys_quotient_aug": ("Quot+Aug", "#ff7f0e", "-.", "s"),
     "phys_quotient_sym": ("Quot+Sym", "#2ca02c", "-", "^"),
+    "phys_quotient_escnn": ("E-CNN", "#1f77b4", "-", "v"),
 }
 # channel -> (panel title, factor from SI to the plotted unit)
 CHANNELS = {
@@ -52,6 +57,40 @@ CHANNELS = {
 MARK_H = (1, 10, 20, 30, 40, 50)
 
 
+class _EscnnQuadResidual(nn.Module):
+    def __init__(self, state: dict[str, torch.Tensor]) -> None:
+        super().__init__()
+        self.weights = nn.ParameterList(
+            [nn.Parameter(state[f"residual.hidden_layers.{i}.matrix"].clone(), requires_grad=False) for i in range(5)]
+            + [nn.Parameter(state["residual.out.matrix"].clone(), requires_grad=False)]
+        )
+        self.biases = nn.ParameterList(
+            [nn.Parameter(state[f"residual.hidden_layers.{i}.expanded_bias"].clone(), requires_grad=False) for i in range(5)]
+            + [nn.Parameter(state["residual.out.expanded_bias"].clone(), requires_grad=False)]
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        for i in range(5):
+            x = F.relu(F.linear(x, self.weights[i], self.biases[i]))
+        return F.linear(x, self.weights[5], self.biases[5])
+
+
+def _load_quad_model(family: str, seed: int, device: torch.device) -> nn.Module:
+    if family == "physics":
+        return load_physics(device)
+    if family == "phys_quotient_escnn":
+        ckpt = torch.load(run_dir(family, seed) / "best.pt", map_location="cpu", weights_only=False)
+        state = ckpt["state"]
+        # Prefix may be neural.* or residual.*
+        if "neural.out.matrix" in state:
+            state = {k.replace("neural.", "residual.", 1): v for k, v in state.items()}
+        model = PhysicsResidual(_EscnnQuadResidual(state), Quotient())
+        model.feat_mean.copy_(state["feat_mean"])
+        model.feat_scale.copy_(state["feat_scale"].clamp_min(1e-6))
+        return model.to(device).eval()
+    return load_trained(family, seed, device=device)
+
+
 def evaluate() -> dict:
     device = torch.device("cpu")
     _train, _val, melon = load_idsia_prepared()
@@ -59,15 +98,19 @@ def evaluate() -> dict:
     for family in MODELS:
         seeds = (0,) if family == "physics" else SEEDS
         for seed in seeds:
-            model = load_physics(device) if family == "physics" else load_trained(family, seed, device=device)
+            model = _load_quad_model(family, seed, device)
             mae = benchmark_mae(model, melon, horizon=H, start_stride=1)
-            stored = json.loads((eval_dir(family, seed) / "mae.json").read_text())
-            for i, h in enumerate(stored["h"]):
-                for key in CHANNELS:
-                    if abs(mae[key][h - 1] - stored[key][i]) > 1e-4 * abs(stored[key][i]):
-                        sys.exit(f"MISMATCH {family} seed {seed} {key} h={h}: {mae[key][h - 1]} vs {stored[key][i]}")
+            mae_path = eval_dir(family, seed) / "mae.json"
+            if mae_path.is_file():
+                stored = json.loads(mae_path.read_text())
+                for i, h in enumerate(stored["h"]):
+                    for key in CHANNELS:
+                        if abs(mae[key][h - 1] - stored[key][i]) > 1e-4 * abs(stored[key][i]):
+                            sys.exit(f"MISMATCH {family} seed {seed} {key} h={h}: {mae[key][h - 1]} vs {stored[key][i]}")
+                print(f"{family} seed {seed}: ok vs mae.json", flush=True)
+            else:
+                print(f"{family} seed {seed}: ok (no mae.json)", flush=True)
             per_seed.setdefault(family, {})[str(seed)] = {k: (f * np.asarray(mae[k])).tolist() for k, (_t, f) in CHANNELS.items()}
-            print(f"{family} seed {seed}: ok vs mae.json", flush=True)
     summary = {}
     for family, runs in per_seed.items():
         summary[family] = {}

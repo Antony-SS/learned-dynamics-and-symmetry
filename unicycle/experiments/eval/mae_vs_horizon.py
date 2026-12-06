@@ -25,11 +25,14 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
+import torch.nn as nn
+import torch.nn.functional as F
 
 from unicycle.experiments.eval.metrics import load_physics, test_logs
-from unicycle.experiments.models import NAIVE, PHYSICS, QUOTIENT, QUOTIENT_AUG, QUOTIENT_SYM
-from unicycle.experiments.train.lib import load_trained
-from unicycle.experiments.utils.params import eval_dir
+from unicycle.experiments.models import NAIVE, PHYSICS, QUOTIENT, QUOTIENT_AUG, QUOTIENT_SYM, BodyStep
+from unicycle.experiments.train.lib import list_seeds, load_trained
+from unicycle.experiments.utils.params import eval_dir, run_dir
+from unicycle.symmetry import Quotient
 
 ROOT = Path(__file__).resolve().parents[3]
 RESULTS = ROOT / "results" / "ground_mae_vs_h.json"
@@ -45,6 +48,7 @@ MODELS = {
     QUOTIENT: ("Quot", "#d62728", ":", "D"),
     QUOTIENT_AUG: ("Quot+Aug", "#ff7f0e", "-.", "s"),
     QUOTIENT_SYM: ("Quot+Sym", "#2ca02c", "-", "^"),
+    "escnn": ("E-CNN", "#1f77b4", "-", "v"),
 }
 PANELS = {"position_mm": "Position [mm]", "heading_deg": "Heading [°]"}
 
@@ -75,6 +79,37 @@ def curves(model, logs, dt: float, steps: int) -> tuple[np.ndarray, np.ndarray]:
     return pos_sum / count, head_sum / count
 
 
+class _EscnnUnicycleMlp(nn.Module):
+    def __init__(self, state: dict[str, torch.Tensor]) -> None:
+        super().__init__()
+        self.weights = nn.ParameterList(
+            [nn.Parameter(state[f"neural.hidden_layers.{i}.matrix"].clone(), requires_grad=False) for i in range(3)]
+            + [nn.Parameter(state["neural.out.matrix"].clone(), requires_grad=False)]
+        )
+        self.biases = nn.ParameterList(
+            [nn.Parameter(state[f"neural.hidden_layers.{i}.expanded_bias"].clone(), requires_grad=False) for i in range(3)]
+            + [nn.Parameter(state["neural.out.expanded_bias"].clone(), requires_grad=False)]
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        for i in range(3):
+            x = F.relu(F.linear(x, self.weights[i], self.biases[i]))
+        return F.linear(x, self.weights[3], self.biases[3])
+
+
+def _load_unicycle_model(family: str, seed: int, device: torch.device) -> nn.Module:
+    if family == PHYSICS:
+        return load_physics(device)
+    if family == "escnn":
+        ckpt = torch.load(run_dir(family, seed) / "best.pt", map_location="cpu", weights_only=False)
+        state = ckpt["state"]
+        model = BodyStep(_EscnnUnicycleMlp(state), Quotient())
+        model.feat_mean.copy_(state["feat_mean"])
+        model.feat_scale.copy_(state["feat_scale"].clamp_min(1e-6))
+        return model.to(device).eval()
+    return load_trained(family, seed, device=device)
+
+
 def evaluate() -> dict:
     device = torch.device("cpu")
     logs = test_logs()
@@ -84,23 +119,27 @@ def evaluate() -> dict:
     steps = int(round(HORIZON_S / dt))
     per_seed: dict = {}
     for family in MODELS:
-        seeds = (0,) if family == PHYSICS else SEEDS
+        seeds = (0,) if family == PHYSICS else list_seeds(family)
         for seed in seeds:
-            model = load_physics(device) if family == PHYSICS else load_trained(family, seed, device=device)
+            model = _load_unicycle_model(family, seed, device)
             model.eval()
             pos, head = curves(model, logs, dt, steps)
-            stored = json.loads((eval_dir(family, seed) / "test.json").read_text())
-            for key, seconds in CHECK_S.items():
-                k = int(round(seconds / dt)) - 1
-                for name, value in (("position_mae", pos[k]), ("heading_mae", head[k])):
-                    ref = stored[key][name]
-                    if abs(value - ref) > 1e-4 * abs(ref) + 1e-6:
-                        sys.exit(f"MISMATCH {family} seed {seed} {key} {name}: {value} vs {ref}")
+            test_path = eval_dir(family, seed) / "test.json"
+            if test_path.is_file():
+                stored = json.loads(test_path.read_text())
+                for key, seconds in CHECK_S.items():
+                    k = int(round(seconds / dt)) - 1
+                    for name, value in (("position_mae", pos[k]), ("heading_mae", head[k])):
+                        ref = stored[key][name]
+                        if abs(value - ref) > 1e-4 * abs(ref) + 1e-6:
+                            sys.exit(f"MISMATCH {family} seed {seed} {key} {name}: {value} vs {ref}")
+                print(f"{family} seed {seed}: ok vs test.json", flush=True)
+            else:
+                print(f"{family} seed {seed}: ok (no test.json)", flush=True)
             per_seed.setdefault(family, {})[str(seed)] = {
                 "position_mm": (1e3 * pos).tolist(),
                 "heading_deg": np.degrees(head).tolist(),
             }
-            print(f"{family} seed {seed}: ok vs test.json", flush=True)
     return {
         "dt": dt,
         "t_s": (dt * np.arange(1, steps + 1)).tolist(),
